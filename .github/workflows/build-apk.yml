@@ -2,38 +2,50 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main, master ] # 當推送到 main 或 master 分支時觸發
-  pull_request:
     branches: [ main, master ]
-  workflow_dispatch: # 允許在 GitHub 網頁上手動點擊觸發
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. 取得程式碼
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # 2. 設定 Java 環境 (若專案使用較舊版本可改為 '11'，較新專案可改為 '21')
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      # 3. 賦予 gradlew 執行權限
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Locate project and build Debug APK
+        run: |
+          SETTINGS_FILE=$(find . -maxdepth 3 \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | awk '{ print length, $0 }' | sort -n | cut -d" " -f2- | head -n 1)
+          BUILD_FILE=$(find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) | awk '{ print length, $0 }' | sort -n | cut -d" " -f2- | head -n 1)
 
-      # 4. 編譯 Debug APK
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+          if [ -n "$SETTINGS_FILE" ]; then
+            PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          elif [ -n "$BUILD_FILE" ]; then
+            PROJECT_DIR=$(dirname "$BUILD_FILE")
+          else
+            echo "找不到 Gradle 專案設定檔 (settings.gradle / build.gradle)，目前儲存庫根目錄檔案如下："
+            ls -la
+            exit 1
+          fi
 
-      # 5. 上傳生成的 APK 供下載
+          echo "進入專案目錄: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug
+          else
+            echo "專案未附帶 gradlew，改用系統內建 gradle 執行編譯..."
+            gradle assembleDebug
+          fi
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: E-Ink-News-Reader-APK
+          path: "**/build/outputs/apk/debug/*.apk"
