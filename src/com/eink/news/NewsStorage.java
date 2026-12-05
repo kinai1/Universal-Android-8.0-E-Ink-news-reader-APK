@@ -30,17 +30,17 @@ public class NewsStorage {
     }
 
     public static List<Channel> getChannels(Context ctx) {
-        List<Channel> list = new ArrayList<>();
-        list.add(new Channel("公視焦點", "https://news.pts.org.tw/xml/newsfeed.xml", false));
-        list.add(new Channel("台灣生活", "https://news.ltn.com.tw/rss/life.xml", false));
-        list.add(new Channel("台灣政治", "https://news.ltn.com.tw/rss/politics.xml", false));
-        list.add(new Channel("國際新聞", "https://news.ltn.com.tw/rss/world.xml", false));
-        list.add(new Channel("BBC中文", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false));
-        list.add(new Channel("財經商業", "https://news.ltn.com.tw/rss/business.xml", false));
-        list.add(new Channel("科技新報", "https://technews.tw/feed/", false));
-        list.add(new Channel("iThome", "https://www.ithome.com.tw/rss", false));
-        list.add(new Channel("體育賽事", "https://news.ltn.com.tw/rss/sports.xml", false));
-        list.add(new Channel("娛樂影視", "https://news.ltn.com.tw/rss/entertainment.xml", false));
+        List<Channel> defaults = new ArrayList<>();
+        defaults.add(new Channel("公視焦點", "https://news.pts.org.tw/xml/newsfeed.xml", false));
+        defaults.add(new Channel("台灣生活", "https://news.ltn.com.tw/rss/life.xml", false));
+        defaults.add(new Channel("台灣政治", "https://news.ltn.com.tw/rss/politics.xml", false));
+        defaults.add(new Channel("國際新聞", "https://news.ltn.com.tw/rss/world.xml", false));
+        defaults.add(new Channel("BBC中文", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false));
+        defaults.add(new Channel("財經商業", "https://news.ltn.com.tw/rss/business.xml", false));
+        defaults.add(new Channel("科技新報", "https://technews.tw/feed/", false));
+        defaults.add(new Channel("iThome", "https://www.ithome.com.tw/rss", false));
+        defaults.add(new Channel("體育賽事", "https://news.ltn.com.tw/rss/sports.xml", false));
+        defaults.add(new Channel("娛樂影視", "https://news.ltn.com.tw/rss/entertainment.xml", false));
 
         // Append user custom RSS channels
         try {
@@ -48,12 +48,46 @@ public class NewsStorage {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                list.add(new Channel(o.optString("name", "自訂"), o.optString("url", ""), true));
+                defaults.add(new Channel(o.optString("name", "自訂"), o.optString("url", ""), true));
             }
         } catch (Exception ignored) {}
 
-        list.add(new Channel("★ 我的收藏", "__BOOKMARKS__", false));
-        return list;
+        defaults.add(new Channel("★ 我的收藏", "__BOOKMARKS__", false));
+
+        // Apply saved custom channel order if present
+        try {
+            String orderRaw = sp(ctx).getString("channel_order", "");
+            if (orderRaw != null && !orderRaw.isEmpty()) {
+                JSONArray orderArr = new JSONArray(orderRaw);
+                if (orderArr.length() > 0) {
+                    List<Channel> ordered = new ArrayList<>();
+                    List<Channel> remaining = new ArrayList<>(defaults);
+                    for (int i = 0; i < orderArr.length(); i++) {
+                        String url = orderArr.optString(i, "");
+                        for (int j = 0; j < remaining.size(); j++) {
+                            if (url.equals(remaining.get(j).url)) {
+                                ordered.add(remaining.remove(j));
+                                break;
+                            }
+                        }
+                    }
+                    ordered.addAll(remaining);
+                    return ordered;
+                }
+            }
+        } catch (Exception ignored) {}
+
+        return defaults;
+    }
+
+    public static void saveChannelOrder(Context ctx, List<Channel> channels) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Channel ch : channels) {
+                arr.put(ch.url);
+            }
+            sp(ctx).edit().putString("channel_order", arr.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     public static void addCustomChannel(Context ctx, String name, String url) {
@@ -143,6 +177,14 @@ public class NewsStorage {
             }
             sp(ctx).edit().putString("bookmarks", arr.toString()).apply();
         } catch (Exception ignored) {}
+    }
+
+    public static int getListFontSizeSp(Context ctx) {
+        return sp(ctx).getInt("list_font_size_sp", 17);
+    }
+
+    public static void setListFontSizeSp(Context ctx, int spVal) {
+        sp(ctx).edit().putInt("list_font_size_sp", Math.max(13, Math.min(27, spVal))).apply();
     }
 
     public static int getFontSizeSp(Context ctx) {
