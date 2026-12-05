@@ -2,6 +2,7 @@ package com.eink.news;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
@@ -11,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -73,15 +75,22 @@ public class MainActivity extends Activity {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(10), dp(12), dp(8));
+        topBar.setPadding(dp(10), dp(10), dp(10), dp(8));
 
         TextView title = new TextView(this);
         title.setText("墨水新聞");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(Color.BLACK);
+        title.setSingleLine(true);
         topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        topBar.addView(makeSmallBtn("A-", new View.OnClickListener() {
+            @Override public void onClick(View v) { changeListFont(-2); }
+        }));
+        topBar.addView(makeSmallBtn("A+", new View.OnClickListener() {
+            @Override public void onClick(View v) { changeListFont(2); }
+        }));
         topBar.addView(makeSmallBtn("搜尋", new View.OnClickListener() {
             @Override public void onClick(View v) { showSearchDialog(); }
         }));
@@ -198,6 +207,80 @@ public class MainActivity extends Activity {
         renderChannelTabs();
     }
 
+    private void changeListFont(int delta) {
+        int next = NewsStorage.getListFontSizeSp(this) + delta;
+        NewsStorage.setListFontSizeSp(this, next);
+        int updated = NewsStorage.getListFontSizeSp(this);
+        Toast.makeText(this, "列表字級：" + updated, Toast.LENGTH_SHORT).show();
+        renderPage();
+    }
+
+    private void moveChannel(int fromIdx, int toIdx) {
+        if (fromIdx < 0 || fromIdx >= channels.size() || toIdx < 0 || toIdx >= channels.size() || fromIdx == toIdx) {
+            return;
+        }
+        String activeUrl = (currentChannelIdx >= 0 && currentChannelIdx < channels.size())
+            ? channels.get(currentChannelIdx).url : null;
+
+        NewsStorage.Channel moved = channels.remove(fromIdx);
+        channels.add(toIdx, moved);
+
+        if (activeUrl != null) {
+            for (int i = 0; i < channels.size(); i++) {
+                if (activeUrl.equals(channels.get(i).url)) {
+                    currentChannelIdx = i;
+                    break;
+                }
+            }
+        }
+        NewsStorage.saveChannelOrder(this, channels);
+        renderChannelTabs();
+    }
+
+    private void bindChannelDragAndDrop(final TextView btn, final int index, final boolean isSelected, final Runnable onReordered) {
+        btn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                ClipData data = ClipData.newPlainText("channel_idx", String.valueOf(index));
+                v.startDragAndDrop(data, new View.DragShadowBuilder(v), Integer.valueOf(index), 0);
+                return true;
+            }
+        });
+
+        btn.setOnDragListener(new View.OnDragListener() {
+            @Override
+            public boolean onDrag(View v, DragEvent event) {
+                int action = event.getAction();
+                if (action == DragEvent.ACTION_DRAG_STARTED) {
+                    return true;
+                } else if (action == DragEvent.ACTION_DRAG_ENTERED) {
+                    styleBtn((TextView) v, !isSelected);
+                    return true;
+                } else if (action == DragEvent.ACTION_DRAG_EXITED || action == DragEvent.ACTION_DRAG_ENDED) {
+                    styleBtn((TextView) v, isSelected);
+                    return true;
+                } else if (action == DragEvent.ACTION_DROP) {
+                    styleBtn((TextView) v, isSelected);
+                    Object local = event.getLocalState();
+                    int fromIdx = -1;
+                    if (local instanceof Integer) {
+                        fromIdx = ((Integer) local).intValue();
+                    } else if (event.getClipData() != null && event.getClipData().getItemCount() > 0) {
+                        try {
+                            fromIdx = Integer.parseInt(event.getClipData().getItemAt(0).getText().toString());
+                        } catch (Exception ignored) {}
+                    }
+                    if (fromIdx >= 0 && fromIdx < channels.size() && fromIdx != index) {
+                        moveChannel(fromIdx, index);
+                        if (onReordered != null) onReordered.run();
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
     private void renderChannelTabs() {
         if (channelSlotRow == null) return;
         channelSlotRow.removeAllViews();
@@ -225,6 +308,7 @@ public class MainActivity extends Activity {
                         loadCurrentChannel();
                     }
                 });
+                bindChannelDragAndDrop(btn, chosen, active, null);
                 channelSlotRow.addView(btn, lp);
             } else {
                 channelSlotRow.addView(new View(this), lp);
@@ -233,46 +317,69 @@ public class MainActivity extends Activity {
     }
 
     private void showChannelPickerDialog() {
-        LinearLayout grid = new LinearLayout(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(12), dp(6), dp(12), dp(8));
+
+        TextView hint = new TextView(this);
+        hint.setText("短按切換頻道 · 長按並拖曳至目標位置可調整順序");
+        hint.setTextColor(Color.DKGRAY);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        hint.setPadding(dp(4), dp(2), dp(4), dp(8));
+        container.addView(hint);
+
+        ScrollView scroll = new ScrollView(this);
+        final LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setPadding(dp(12), dp(8), dp(12), dp(8));
+        scroll.addView(grid);
+        container.addView(scroll);
 
         final AlertDialog[] dlgRef = new AlertDialog[1];
 
-        for (int i = 0; i < channels.size(); i += 2) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int j = 0; j < 2; j++) {
-                int idx = i + j;
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                if (idx < channels.size()) {
-                    final int chosen = idx;
-                    NewsStorage.Channel ch = channels.get(idx);
-                    boolean active = (activeSearchQuery == null && idx == currentChannelIdx);
-                    TextView btn = makeBtn(ch.name, active);
-                    btn.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            if (dlgRef[0] != null) dlgRef[0].dismiss();
-                            activeSearchQuery = null;
-                            currentChannelIdx = chosen;
-                            channelPage = chosen / 3;
-                            renderChannelTabs();
-                            loadCurrentChannel();
+        final Runnable[] rebuildGrid = new Runnable[1];
+        rebuildGrid[0] = new Runnable() {
+            @Override
+            public void run() {
+                grid.removeAllViews();
+                for (int i = 0; i < channels.size(); i += 2) {
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    for (int j = 0; j < 2; j++) {
+                        int idx = i + j;
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                        lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                        if (idx < channels.size()) {
+                            final int chosen = idx;
+                            NewsStorage.Channel ch = channels.get(idx);
+                            boolean active = (activeSearchQuery == null && idx == currentChannelIdx);
+                            TextView btn = makeBtn(ch.name, active);
+                            btn.setSingleLine(true);
+                            btn.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                    activeSearchQuery = null;
+                                    currentChannelIdx = chosen;
+                                    channelPage = chosen / 3;
+                                    renderChannelTabs();
+                                    loadCurrentChannel();
+                                }
+                            });
+                            bindChannelDragAndDrop(btn, chosen, active, rebuildGrid[0]);
+                            row.addView(btn, lp);
+                        } else {
+                            row.addView(new View(MainActivity.this), lp);
                         }
-                    });
-                    row.addView(btn, lp);
-                } else {
-                    row.addView(new View(this), lp);
+                    }
+                    grid.addView(row);
                 }
             }
-            grid.addView(row);
-        }
+        };
+        rebuildGrid[0].run();
 
         AlertDialog.Builder b = new AlertDialog.Builder(this)
-            .setTitle("選擇新聞分類")
-            .setView(grid);
+            .setTitle("選擇與排序新聞頻道")
+            .setView(container);
 
         boolean hasCustom = false;
         for (NewsStorage.Channel ch : channels) {
@@ -283,7 +390,7 @@ public class MainActivity extends Activity {
                 @Override public void onClick(DialogInterface d, int w) { showDeleteRssDialog(); }
             });
         }
-        b.setNegativeButton("取消", null);
+        b.setNegativeButton("完成", null);
         dlgRef[0] = b.create();
         dlgRef[0].show();
     }
@@ -304,6 +411,7 @@ public class MainActivity extends Activity {
                     NewsStorage.removeCustomChannel(MainActivity.this, customs.get(which).url);
                     channels = NewsStorage.getChannels(MainActivity.this);
                     currentChannelIdx = 0;
+                    channelPage = 0;
                     renderChannelTabs();
                     loadCurrentChannel();
                 }
@@ -396,26 +504,30 @@ public class MainActivity extends Activity {
         int start = currentPage * PAGE_SIZE;
         int end = Math.min(total, start + PAGE_SIZE);
 
+        int titleSp = NewsStorage.getListFontSizeSp(this);
+        int metaSp = Math.max(10, titleSp - 5);
+        int verticalPad = Math.max(dp(7), dp(titleSp - 7));
+
         for (int i = start; i < end; i++) {
             final NewsItem it = items.get(i);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(4), dp(10), dp(4), dp(10));
+            row.setPadding(dp(4), verticalPad, dp(4), verticalPad);
 
             TextView tvTitle = new TextView(this);
             tvTitle.setText(it.title);
             tvTitle.setTextColor(Color.BLACK);
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+            tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, titleSp);
             tvTitle.setLineSpacing(dp(3), 1.0f);
             row.addView(tvTitle);
 
             String meta = it.source;
-            if (!it.pubDate.isEmpty()) meta += "　·　" + it.pubDate;
+            if (!it.pubDate.isEmpty()) meta += " · " + it.pubDate;
             TextView tvMeta = new TextView(this);
             tvMeta.setText(meta);
             tvMeta.setTextColor(Color.DKGRAY);
-            tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            tvMeta.setTextSize(TypedValue.COMPLEX_UNIT_DIP, metaSp);
             tvMeta.setPadding(0, dp(4), 0, 0);
             row.addView(tvMeta);
 
@@ -527,7 +639,13 @@ public class MainActivity extends Activity {
                     NewsStorage.addCustomChannel(MainActivity.this, name, url);
                     channels = NewsStorage.getChannels(MainActivity.this);
                     activeSearchQuery = null;
-                    currentChannelIdx = channels.size() - 2;
+                    for (int i = 0; i < channels.size(); i++) {
+                        if (url.equals(channels.get(i).url)) {
+                            currentChannelIdx = i;
+                            channelPage = i / 3;
+                            break;
+                        }
+                    }
                     renderChannelTabs();
                     loadCurrentChannel();
                 }
@@ -538,11 +656,11 @@ public class MainActivity extends Activity {
 
     private TextView makeSmallBtn(String text, View.OnClickListener l) {
         TextView tv = makeBtn(text, false);
-        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setPadding(dp(8), dp(4), dp(8), dp(4));
         tv.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, dp(32));
-        lp.leftMargin = dp(6);
+        lp.leftMargin = dp(4);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -553,12 +671,16 @@ public class MainActivity extends Activity {
         tv.setGravity(Gravity.CENTER);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        styleBtn(tv, inverted);
+        return tv;
+    }
+
+    private void styleBtn(TextView tv, boolean inverted) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(inverted ? Color.BLACK : Color.WHITE);
         d.setStroke(dp(1) + 1, Color.BLACK);
         d.setCornerRadius(dp(6));
         tv.setBackground(d);
         tv.setTextColor(inverted ? Color.WHITE : Color.BLACK);
-        return tv;
     }
 }
